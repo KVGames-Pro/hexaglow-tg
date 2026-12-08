@@ -45,7 +45,6 @@
             z-index: 9999;
             transition: opacity 0.35s ease;
         }
-        /* Аккуратная кнопка полного экрана в левом нижнем углу — не перекрывает HUD, паузу, монеты и шапку TG */
         #fullscreen-btn {
             position: fixed;
             bottom: 10px;
@@ -125,37 +124,118 @@
         var _tgFullscreenRequested = false;
         var _tgOrientationLocked = false;
         var _resizeTimer = null;
+        var _restoreFullscreenAfterAd = false;
+        var _pendingFsRestoreHandler = null;
+
+        function isTelegramEnv() {
+            if (window.GamePlatform && window.GamePlatform.current === "telegram") return true;
+            var fullUrl = (window.location.search || "") + "&" + (window.location.hash || "");
+            var referrer = document.referrer || "";
+            return fullUrl.indexOf("tgWebApp") !== -1 ||
+                   referrer.indexOf("t.me") !== -1 ||
+                   Boolean(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData && window.Telegram.WebApp.initData !== "");
+        }
+
+        function isBrowserFullscreenActive() {
+            return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+        }
 
         function updateFullscreenButtonIcon() {
             var btn = document.getElementById("fullscreen-btn");
             if (!btn) return;
             var isFs = Boolean(
-                document.fullscreenElement ||
-                document.webkitFullscreenElement ||
-                (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.isFullscreen)
+                isBrowserFullscreenActive() ||
+                (isTelegramEnv() && window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.isFullscreen)
             );
             btn.textContent = isFs ? "⤡" : "⛶";
             btn.title = isFs ? "Выйти из полного экрана" : "На весь экран";
+        }
+
+        function clearPendingFsRestore() {
+            if (_pendingFsRestoreHandler) {
+                document.removeEventListener("pointerdown", _pendingFsRestoreHandler, true);
+                document.removeEventListener("touchend", _pendingFsRestoreHandler, true);
+                document.removeEventListener("keydown", _pendingFsRestoreHandler, true);
+                _pendingFsRestoreHandler = null;
+            }
+        }
+
+        function requestBrowserFullscreenNow() {
+            var el = document.documentElement;
+            try {
+                if (el.requestFullscreen) {
+                    return el.requestFullscreen();
+                } else if (el.webkitRequestFullscreen) {
+                    el.webkitRequestFullscreen();
+                    return Promise.resolve();
+                }
+            } catch(e) {}
+            return Promise.reject();
+        }
+
+        function prepareFullscreenForAd() {
+            clearPendingFsRestore();
+            if (isBrowserFullscreenActive()) {
+                _restoreFullscreenAfterAd = true;
+                try {
+                    if (document.exitFullscreen) {
+                        document.exitFullscreen().catch(function(){});
+                    } else if (document.webkitExitFullscreen) {
+                        document.webkitExitFullscreen();
+                    }
+                } catch(e) {}
+                setTimeout(updateFullscreenButtonIcon, 100);
+            }
+        }
+
+        function restoreBrowserFullscreenAfterAd() {
+            if (!_restoreFullscreenAfterAd) return;
+            _restoreFullscreenAfterAd = false;
+
+            if (isBrowserFullscreenActive()) {
+                updateFullscreenButtonIcon();
+                return;
+            }
+
+            requestBrowserFullscreenNow()
+                .then(function() {
+                    updateFullscreenButtonIcon();
+                    window.dispatchEvent(new Event("resize"));
+                })
+                .catch(function() {
+                    // Если браузер заблокировал авто-вход в fullscreen без жеста,
+                    // возвращаем полный экран мгновенно при первом же клике/тапе по игре
+                    clearPendingFsRestore();
+                    _pendingFsRestoreHandler = function() {
+                        clearPendingFsRestore();
+                        requestBrowserFullscreenNow()
+                            .then(function() {
+                                updateFullscreenButtonIcon();
+                                window.dispatchEvent(new Event("resize"));
+                            })
+                            .catch(function(){});
+                    };
+                    document.addEventListener("pointerdown", _pendingFsRestoreHandler, true);
+                    document.addEventListener("touchend", _pendingFsRestoreHandler, true);
+                    document.addEventListener("keydown", _pendingFsRestoreHandler, true);
+                });
         }
 
         document.addEventListener("fullscreenchange", updateFullscreenButtonIcon);
         document.addEventListener("webkitfullscreenchange", updateFullscreenButtonIcon);
 
         function toggleGameFullscreen() {
+            clearPendingFsRestore();
+            _restoreFullscreenAfterAd = false;
+
             var isFs = Boolean(
-                document.fullscreenElement ||
-                document.webkitFullscreenElement ||
-                (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.isFullscreen)
+                isBrowserFullscreenActive() ||
+                (isTelegramEnv() && window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.isFullscreen)
             );
 
             if (!isFs) {
-                var el = document.documentElement;
-                if (el.requestFullscreen) {
-                    el.requestFullscreen().catch(function(){});
-                } else if (el.webkitRequestFullscreen) {
-                    el.webkitRequestFullscreen();
-                }
-                if (window.Telegram && window.Telegram.WebApp) {
+                requestBrowserFullscreenNow().catch(function(){});
+                if (isTelegramEnv() && window.Telegram && window.Telegram.WebApp) {
                     try { window.Telegram.WebApp.expand(); } catch(e) {}
                     try {
                         if (typeof window.Telegram.WebApp.requestFullscreen === "function") {
@@ -170,12 +250,14 @@
                     try { FAPI.UI.setWindowSize(1280, 720); } catch(e) {}
                 }
             } else {
-                if (document.exitFullscreen) {
-                    document.exitFullscreen().catch(function(){});
-                } else if (document.webkitExitFullscreen) {
-                    document.webkitExitFullscreen();
-                }
-                if (window.Telegram && window.Telegram.WebApp && typeof window.Telegram.WebApp.exitFullscreen === "function") {
+                try {
+                    if (document.exitFullscreen) {
+                        document.exitFullscreen().catch(function(){});
+                    } else if (document.webkitExitFullscreen) {
+                        document.webkitExitFullscreen();
+                    }
+                } catch(e) {}
+                if (isTelegramEnv() && window.Telegram && window.Telegram.WebApp && typeof window.Telegram.WebApp.exitFullscreen === "function") {
                     try { window.Telegram.WebApp.exitFullscreen(); } catch(e) {}
                 }
             }
@@ -186,6 +268,9 @@
         }
 
         function applyTelegramViewport(isUserGesture) {
+            if (!isTelegramEnv()) {
+                return;
+            }
             if (window.Telegram && window.Telegram.WebApp) {
                 var tg = window.Telegram.WebApp;
                 try { tg.ready(); } catch(e) {}
@@ -217,8 +302,6 @@
                 } catch(e) {}
             }
         }
-
-        applyTelegramViewport(false);
 
         window.addEventListener("orientationchange", function() {
             _tgOrientationLocked = false;
@@ -313,7 +396,6 @@
         };
         window.GamePlatform.init();
 
-        // Отслеживание сворачивания вкладки во время активной рекламы
         var _adInProgress = false;
         var _adWasHidden = false;
         var _adStartedAt = 0;
@@ -436,14 +518,13 @@
     <canvas id="canvas"></canvas>
     <script src="index.js"></script>
     <script>
-        // В Telegram Mini App убираем лишнюю HTML-кнопку, т.к. у TG есть нативный разворот и системные кнопки
         if (window.GamePlatform && window.GamePlatform.current === "telegram") {
             var fsBtn = document.getElementById("fullscreen-btn");
             if (fsBtn) fsBtn.style.display = "none";
         }
 
         document.addEventListener('touchend', function() {
-            if (!_tgOrientationLocked || !(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.isFullscreen)) {
+            if (isTelegramEnv() && (!_tgOrientationLocked || !(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.isFullscreen))) {
                 applyTelegramViewport(true);
             }
         }, { passive: true });
@@ -453,7 +534,7 @@
         }, { passive: false });
 
         try {
-            var config = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":34262284,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+            var config = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":34262956,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
             config.canvasResizePolicy = 2;
             config.ensureCrossOriginIsolationHeaders = false;
             config.emscriptenPoolSize = 0;
