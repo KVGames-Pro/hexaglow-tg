@@ -24,8 +24,8 @@
         #canvas {
             position: fixed;
             inset: 0;
-            width: 100%;
-            height: 100%;
+            width: 100% !important;
+            height: 100% !important;
             display: block;
             outline: none;
             touch-action: none !important;
@@ -44,6 +44,38 @@
             letter-spacing: 2px;
             z-index: 9999;
             transition: opacity 0.35s ease;
+        }
+        /* Аккуратная кнопка полного экрана в левом нижнем углу — не перекрывает HUD, паузу, монеты и шапку TG */
+        #fullscreen-btn {
+            position: fixed;
+            bottom: 10px;
+            left: 10px;
+            width: 36px;
+            height: 36px;
+            border-radius: 10px;
+            border: 1.5px solid rgba(0, 240, 255, 0.55);
+            background: rgba(10, 6, 30, 0.62);
+            color: #00f0ff;
+            font-size: 18px;
+            line-height: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            opacity: 0.68;
+            z-index: 9500;
+            box-shadow: 0 0 10px rgba(0, 240, 255, 0.25);
+            backdrop-filter: blur(4px);
+            -webkit-backdrop-filter: blur(4px);
+            transition: opacity 0.15s ease, transform 0.15s ease, background 0.15s ease;
+        }
+        #fullscreen-btn:hover {
+            opacity: 1.0;
+            background: rgba(0, 240, 255, 0.25);
+            transform: scale(1.06);
+        }
+        #fullscreen-btn:active {
+            transform: scale(0.95);
         }
         #rotate-overlay {
             position: fixed;
@@ -73,7 +105,7 @@
             box-shadow: 0 0 20px rgba(0, 240, 255, 0.5);
             cursor: pointer;
         }
-        @media screen and (orientation: portrait) {
+        @media screen and (max-width: 900px) and (orientation: portrait) {
             #rotate-overlay {
                 display: flex;
             }
@@ -93,6 +125,65 @@
         var _tgFullscreenRequested = false;
         var _tgOrientationLocked = false;
         var _resizeTimer = null;
+
+        function updateFullscreenButtonIcon() {
+            var btn = document.getElementById("fullscreen-btn");
+            if (!btn) return;
+            var isFs = Boolean(
+                document.fullscreenElement ||
+                document.webkitFullscreenElement ||
+                (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.isFullscreen)
+            );
+            btn.textContent = isFs ? "⤡" : "⛶";
+            btn.title = isFs ? "Выйти из полного экрана" : "На весь экран";
+        }
+
+        document.addEventListener("fullscreenchange", updateFullscreenButtonIcon);
+        document.addEventListener("webkitfullscreenchange", updateFullscreenButtonIcon);
+
+        function toggleGameFullscreen() {
+            var isFs = Boolean(
+                document.fullscreenElement ||
+                document.webkitFullscreenElement ||
+                (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.isFullscreen)
+            );
+
+            if (!isFs) {
+                var el = document.documentElement;
+                if (el.requestFullscreen) {
+                    el.requestFullscreen().catch(function(){});
+                } else if (el.webkitRequestFullscreen) {
+                    el.webkitRequestFullscreen();
+                }
+                if (window.Telegram && window.Telegram.WebApp) {
+                    try { window.Telegram.WebApp.expand(); } catch(e) {}
+                    try {
+                        if (typeof window.Telegram.WebApp.requestFullscreen === "function") {
+                            window.Telegram.WebApp.requestFullscreen();
+                        }
+                    } catch(e) {}
+                }
+                if (typeof vkBridge !== "undefined") {
+                    vkBridge.send("VKWebAppResizeWindow", { width: 1280, height: 720 }).catch(function(){});
+                }
+                if (typeof FAPI !== "undefined" && FAPI.UI && typeof FAPI.UI.setWindowSize === "function") {
+                    try { FAPI.UI.setWindowSize(1280, 720); } catch(e) {}
+                }
+            } else {
+                if (document.exitFullscreen) {
+                    document.exitFullscreen().catch(function(){});
+                } else if (document.webkitExitFullscreen) {
+                    document.webkitExitFullscreen();
+                }
+                if (window.Telegram && window.Telegram.WebApp && typeof window.Telegram.WebApp.exitFullscreen === "function") {
+                    try { window.Telegram.WebApp.exitFullscreen(); } catch(e) {}
+                }
+            }
+            setTimeout(function() {
+                updateFullscreenButtonIcon();
+                window.dispatchEvent(new Event("resize"));
+            }, 150);
+        }
 
         function applyTelegramViewport(isUserGesture) {
             if (window.Telegram && window.Telegram.WebApp) {
@@ -138,6 +229,7 @@
         window.addEventListener("resize", function() {
             clearTimeout(_resizeTimer);
             _resizeTimer = setTimeout(function() {
+                updateFullscreenButtonIcon();
                 if (!_tgOrientationLocked && window.innerWidth > window.innerHeight) {
                     applyTelegramViewport(false);
                 }
@@ -169,7 +261,10 @@
                     var s = document.createElement('script');
                     s.src = "https://unpkg.com/@vkontakte/vk-bridge/dist/browser.min.js";
                     s.onload = function() {
-                        if (typeof vkBridge !== "undefined") vkBridge.send("VKWebAppInit").catch(function(){});
+                        if (typeof vkBridge !== "undefined") {
+                            vkBridge.send("VKWebAppInit").catch(function(){});
+                            vkBridge.send("VKWebAppResizeWindow", { width: 1200, height: 720 }).catch(function(){});
+                        }
                     };
                     document.head.appendChild(s);
                 } else if (isOK) {
@@ -180,7 +275,8 @@
                         if (typeof FAPI !== "undefined") {
                             var rParams = FAPI.Util.getRequestParameters();
                             FAPI.init(rParams["api_server"], rParams["apiconnection"], function() {
-                                if (FAPI.UI && FAPI.UI.loadAd) FAPI.UI.loadAd();
+                                if (FAPI.UI && typeof FAPI.UI.setWindowSize === "function") FAPI.UI.setWindowSize(1200, 720);
+                                if (FAPI.UI && typeof FAPI.UI.loadAd === "function") FAPI.UI.loadAd();
                             }, function(){});
                         }
                     };
@@ -217,15 +313,47 @@
         };
         window.GamePlatform.init();
 
+        // Отслеживание сворачивания вкладки во время активной рекламы
         var _adInProgress = false;
+        var _adWasHidden = false;
+        var _adStartedAt = 0;
+
+        document.addEventListener("visibilitychange", function() {
+            if (document.hidden && _adInProgress) {
+                _adWasHidden = true;
+            }
+        });
+
+        window.addEventListener("pagehide", function() {
+            if (_adInProgress) {
+                _adWasHidden = true;
+            }
+        });
 
         function showTgAd(onSuccess, onError) {
             if (_adInProgress) return;
             if (typeof window.Adsgram !== 'undefined') {
                 _adInProgress = true;
+                _adWasHidden = false;
+                _adStartedAt = Date.now();
+
                 window.Adsgram.init({ blockId: AD_CONFIG.ADSGRAM_REWARD_ID }).show()
-                    .then(function() { _adInProgress = false; if (onSuccess) onSuccess(); })
-                    .catch(function() { _adInProgress = false; if (onError) onError(); });
+                    .then(function(result) {
+                        var elapsedSec = (Date.now() - _adStartedAt) / 1000.0;
+                        var interrupted = _adWasHidden;
+                        _adInProgress = false;
+
+                        var isDone = result && result.done === true;
+                        if (isDone && !interrupted && elapsedSec >= 4.5) {
+                            if (onSuccess) onSuccess();
+                        } else {
+                            if (onError) onError();
+                        }
+                    })
+                    .catch(function() {
+                        _adInProgress = false;
+                        if (onError) onError();
+                    });
             } else {
                 if (onError) onError();
             }
@@ -244,22 +372,49 @@
         }
 
         function showRsyaWebAd(isRewarded, onSuccess, onError) {
+            if (_adInProgress) return;
             var blockId = isRewarded ? AD_CONFIG.RSYA_WEB_REWARD_ID : AD_CONFIG.RSYA_WEB_INT_ID;
             if (window.Ya && window.Ya.Context && window.Ya.Context.AdvManager && blockId.indexOf("XXXXXX") === -1) {
+                _adInProgress = true;
+                _adWasHidden = false;
+                _adStartedAt = Date.now();
+                var rewardConfirmed = false;
+                var finished = false;
+
+                function finishRsya(success) {
+                    if (finished) return;
+                    finished = true;
+                    _adInProgress = false;
+                    if (success) {
+                        if (onSuccess) onSuccess();
+                    } else {
+                        if (onError) onError();
+                    }
+                }
+
                 window.yaContextCb.push(function() {
                     Ya.Context.AdvManager.render({
                         blockId: blockId,
                         type: isRewarded ? "rewarded" : "fullscreen",
                         platform: "touch",
                         onRewarded: function(isRewardedDone) {
-                            if (isRewardedDone && onSuccess) onSuccess();
-                            else if (onError) onError();
+                            var elapsedSec = (Date.now() - _adStartedAt) / 1000.0;
+                            if (isRewardedDone && !_adWasHidden && elapsedSec >= 4.5) {
+                                rewardConfirmed = true;
+                                finishRsya(true);
+                            } else {
+                                finishRsya(false);
+                            }
                         },
                         onClose: function() {
-                            if (!isRewarded && onSuccess) onSuccess();
+                            if (!isRewarded) {
+                                finishRsya(true);
+                            } else if (!rewardConfirmed) {
+                                finishRsya(false);
+                            }
                         },
                         onError: function() {
-                            if (onError) onError();
+                            finishRsya(false);
                         }
                     });
                 });
@@ -270,6 +425,7 @@
     </script>
 </head>
 <body>
+    <button id="fullscreen-btn" title="На весь экран" onclick="toggleGameFullscreen()">⛶</button>
     <div id="rotate-overlay">
         <div style="font-size: 48px; margin-bottom: 16px;">📱 ↻</div>
         <div>ПОВЕРНИТЕ ТЕЛЕФОН ГОРИЗОНТАЛЬНО</div>
@@ -280,6 +436,12 @@
     <canvas id="canvas"></canvas>
     <script src="index.js"></script>
     <script>
+        // В Telegram Mini App убираем лишнюю HTML-кнопку, т.к. у TG есть нативный разворот и системные кнопки
+        if (window.GamePlatform && window.GamePlatform.current === "telegram") {
+            var fsBtn = document.getElementById("fullscreen-btn");
+            if (fsBtn) fsBtn.style.display = "none";
+        }
+
         document.addEventListener('touchend', function() {
             if (!_tgOrientationLocked || !(window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.isFullscreen)) {
                 applyTelegramViewport(true);
@@ -291,7 +453,8 @@
         }, { passive: false });
 
         try {
-            var config = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":34258812,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+            var config = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":34262284,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+            config.canvasResizePolicy = 2;
             config.ensureCrossOriginIsolationHeaders = false;
             config.emscriptenPoolSize = 0;
             config.godotPoolSize = 0;
